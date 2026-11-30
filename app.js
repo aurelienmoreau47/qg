@@ -5,7 +5,7 @@
 // Le Sheet renvoie tout : c'est comme ça que le téléphone et le PC restent pareils.
 
 const URL_SCRIPT_EN_LIGNE = 'https://script.google.com/macros/s/AKfycbzVtXadj1IIZda8jBdQt4UlrqpFwWFppuB4TWmAGOj89XU1_zofTkBwOMnq7tU1ccYScQ/exec'; // adresse /exec du script Google (voir README)
-const VERSION_APPLI = 'qg-18'; // même valeur que CACHE dans sw.js
+const VERSION_APPLI = 'qg-19'; // même valeur que CACHE dans sw.js
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const URL_SCRIPT = LOCAL ? location.origin + '/exec' : URL_SCRIPT_EN_LIGNE;
 const COLLS = ['dossiers', 'notes', 'reglages', 'repas'];
@@ -51,7 +51,12 @@ const fmtCourt = s => { const d = jourDe(s); return `${JOURS[d.getDay()].slice(0
 const hh = t => String(t || '').replace(':', 'h');
 const plageTxt = (a, b) => { const x = jourDe(a), y = jourDe(b); return x.getMonth() === y.getMonth() ? `${x.getDate()} – ${y.getDate()} ${MOISC[y.getMonth()]}` : `${x.getDate()} ${MOISC[x.getMonth()]} – ${y.getDate()} ${MOISC[y.getMonth()]}`; };
 let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2800); }
+let toastAct = null;
+function toast(msg, act) {
+  const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${act ? '<button type="button" id="toast-act">Annuler</button>' : ''}`;
+  toastAct = act || null; t.hidden = false; clearTimeout(toastT);
+  toastT = setTimeout(() => { t.hidden = true; toastAct = null; }, act ? 5000 : 2800);
+}
 
 // Le texte des notes ne garde que la mise en forme simple (gras, italique, listes) : rien d'autre n'entre.
 const BALISES = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'DIV', 'UL', 'OL', 'LI', 'SPAN']);
@@ -82,6 +87,17 @@ const notes = () => Object.values(DB.notes).filter(n => !n.suppr && !n._neuf).so
 const fMode = id => (dossier(id) || {}).m;
 const dossierNom = id => { const f = dossier(id); if (!f) return 'Sans dossier'; const p = f.p && dossier(f.p); return p ? `${p.n} › ${f.n}` : f.n; };
 const notesEspace = () => notes().filter(n => (fMode(n.f) || 'perso') === S.mode);
+// Dossier masqué dans « Tous les dossiers » (réglage du dossier, ou de son dossier parent).
+// Fiche unique (depuis qg-19) : `items` mêle tâches { t, ok, urg, okT } et blocs de texte { x: html }.
+// Les anciennes fiches restent lisibles : « list » = items de tâches, « text » = un seul bloc de texte.
+const estTache = it => !!it && typeof it.x !== 'string';
+const blocs = n => n.type === 'text' ? (texteDe(n.html) ? [{ x: n.html }] : []) : (Array.isArray(n.items) ? n.items : []);
+const blocUtile = it => estTache(it) ? !!String(it.t || '').trim() : !!texteDe(it.x);
+const versFiche = n => { if (n.type === 'mix') return; n.items = blocs(n).map(b => Object.assign({}, b)); n.type = 'mix'; delete n.html; };
+// Tâche seule : fiche sans titre qui ne contient qu'une tâche, cochable sur sa carte.
+const soloTache = n => { if (String(n.title || '').trim()) return null; const b = blocs(n).filter(blocUtile); return b.length === 1 && estTache(b[0]) ? b[0] : null; };
+const soloFait = n => { const s = soloTache(n); return !!(s && s.ok); };
+const fMasque = id => { const f = dossier(id); if (!f) return false; if (f.h) return true; const p = f.p && dossier(f.p); return !!(p && p.h); };
 
 function enregistrer(c, doc) {
   delete doc._neuf;
@@ -819,26 +835,36 @@ const FOLDER_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const COLORS = [['default', 'Sans couleur'], ['grey', 'Gris bleu'], ['blue', 'Bleu'], ['pink', 'Rose'], ['yellow', 'Jaune'], ['green', 'Vert'], ['lilac', 'Lilas']];
 
 function cardHTML(n, showFolder) {
-  let body = '';
-  if (n.type === 'list') {
-    const items = n.items || [];
-    // Aperçu seulement : on coche une tâche dans sa liste ouverte, jamais sur la carte (toucher la carte ouvre la liste).
-    const open = items.map((it, i) => ({ it, i })).filter(o => !o.it.ok);
-    const done = items.length - open.length;
-    body = `<ul class="cl">${open.slice(0, 7).map(o => `<li><span class="ck"><i class="dot" aria-hidden="true"></i><span class="${o.it.urg ? 'u' : ''}">${esc(o.it.t)}</span>${o.it.urg ? `<span class="flag-i" title="Urgente">${FLAG}</span>` : ''}</span></li>`).join('')}</ul>`
-      + (open.length > 7 ? `<p class="more">+ ${open.length - 7} autres</p>` : '')
-      + (done ? `<p class="more">${done} terminée${done > 1 ? 's' : ''}</p>` : '')
-      + (!items.length ? '<p class="more">Liste vide</p>' : '');
-  } else body = `<div class="preview">${propre(n.html) || '<p class="more">Note vide</p>'}</div>`;
-  return `<article class="card" tabindex="0" role="button" data-open="${n.id}" style="--nc:var(--n-${COLORS.some(c => c[0] === n.color) ? n.color : 'default'})"><header><h3>${esc(n.title || 'Sans titre')}</h3>${n.pin ? PIN : ''}</header>${body}${showFolder ? `<footer>${esc(dossierNom(n.f))}</footer>` : ''}</article>`;
+  const nc = `--nc:var(--n-${COLORS.some(c => c[0] === n.color) ? n.color : 'default'})`, foot = showFolder ? `<footer>${esc(dossierNom(n.f))}</footer>` : '';
+  const items = blocs(n), solo = soloTache(n);
+  if (solo) { // tâche seule : la case se coche directement sur la carte
+    const i = items.indexOf(solo);
+    return `<article class="card solo" tabindex="0" role="button" data-open="${n.id}" style="${nc}"><header><label class="ck"><input type="checkbox" data-card="${n.id}" data-idx="${i}" ${solo.ok ? 'checked' : ''} aria-label="Fait : ${esc(solo.t)}"><span class="${solo.urg && !solo.ok ? 'u' : ''}">${esc(solo.t)}</span></label>${solo.urg && !solo.ok ? `<span class="flag-i" title="Urgente">${FLAG}</span>` : ''}${n.pin ? PIN : ''}</header>${foot}</article>`;
+  }
+  // Aperçu dans l'ordre de la fiche : texte et tâches non cochées (on coche dans la fiche ouverte, pas sur la carte).
+  let body = '', lignes = 0, ul = '';
+  const fermerUl = () => { if (ul) { body += `<ul class="cl">${ul}</ul>`; ul = ''; } };
+  items.filter(it => blocUtile(it) && !(estTache(it) && it.ok)).forEach(it => {
+    if (lignes >= 8) return;
+    if (estTache(it)) { ul += `<li><span class="ck"><i class="dot" aria-hidden="true"></i><span class="${it.urg ? 'u' : ''}">${esc(it.t)}</span>${it.urg ? `<span class="flag-i" title="Urgente">${FLAG}</span>` : ''}</span></li>`; lignes++; }
+    else { fermerUl(); body += `<div class="preview">${propre(it.x)}</div>`; lignes += 3; }
+  });
+  fermerUl();
+  const ouvertes = items.filter(it => estTache(it) && !it.ok && blocUtile(it)).length, shown = (body.match(/<li>/g) || []).length;
+  const done = items.filter(it => estTache(it) && it.ok).length;
+  body = `<div class="mixprev">${body}</div>`
+    + (ouvertes > shown ? `<p class="more">+ ${ouvertes - shown} tâche${ouvertes - shown > 1 ? 's' : ''}</p>` : '')
+    + (done ? `<p class="more">${done} terminée${done > 1 ? 's' : ''}</p>` : '')
+    + (!items.some(blocUtile) ? '<p class="more">Fiche vide</p>' : '');
+  return `<article class="card" tabindex="0" role="button" data-open="${n.id}" style="${nc}">${n.title || n.pin ? `<header><h3>${esc(n.title || '')}</h3>${n.pin ? PIN : ''}</header>` : ''}${body}${foot}</article>`;
 }
 function urgentBlock() {
   const items = [];
-  notesEspace().filter(n => n.type === 'list').forEach(n => (n.items || []).forEach((it, i) => { if (it.urg && !it.ok) items.push({ n, it, i }); }));
-  return `<div class="block a-urgent"><div class="bh"><h2>Tâches urgentes</h2>${items.length ? `<span class="cnt">${items.length}</span>` : ''}</div><div class="panel">${items.length ? `<ul class="urg">${items.map(o => `<li><label class="ck"><input type="checkbox" data-card="${o.n.id}" data-idx="${o.i}" aria-label="Fait : ${esc(o.it.t)}"><span>${esc(o.it.t)}</span></label><button type="button" class="link" data-open="${o.n.id}">${esc(o.n.title || 'Sans titre')}</button></li>`).join('')}</ul>` : '<p class="empty">Rien d\'urgent. Dans une liste de tâches, touche le drapeau d\'une tâche pour la faire remonter ici.</p>'}</div></div>`;
+  notesEspace().filter(n => n.type !== 'text').forEach(n => blocs(n).forEach((it, i) => { if (estTache(it) && it.urg && !it.ok) items.push({ n, it, i }); }));
+  return `<div class="block a-urgent"><div class="bh"><h2>Tâches urgentes</h2>${items.length ? `<span class="cnt">${items.length}</span>` : ''}</div><div class="panel">${items.length ? `<ul class="urg">${items.map(o => `<li><label class="ck"><input type="checkbox" data-card="${o.n.id}" data-idx="${o.i}" aria-label="Fait : ${esc(o.it.t)}"><span>${esc(o.it.t)}</span></label><button type="button" class="link" data-open="${o.n.id}">${esc(o.n.title || (soloTache(o.n) ? 'Tâche seule' : 'Sans titre'))}</button></li>`).join('')}</ul>` : '<p class="empty">Rien d\'urgent. Dans une fiche, touche le drapeau d\'une tâche pour la faire remonter ici.</p>'}</div></div>`;
 }
 function pinsBlock(title) {
-  const pinned = notesEspace().filter(n => n.pin);
+  const pinned = notesEspace().filter(n => n.pin && !soloFait(n));
   return `<div class="block a-pins"><h2>${title}</h2>${pinned.length ? `<div class="grid">${pinned.map(n => cardHTML(n, false)).join('')}</div>` : '<div class="empty-state"><strong>Aucune note épinglée</strong>Ouvre une note et touche l\'épingle pour la retrouver ici.</div>'}</div>`;
 }
 function renderAccueil() {
@@ -859,27 +885,30 @@ function renderAccueil() {
 }
 
 function renderNotes() {
-  const tout = S.nt === 'tout', type = S.nt === 'taches' ? 'list' : 'text';
-  const mine = notesEspace(), mineT = tout ? mine.slice().sort((a, b) => (b.maj || 0) - (a.maj || 0)) : mine.filter(n => n.type === type);
+  // Plus de séparation Tâches / Notes : une seule sorte de fiche, la plus récente d'abord.
+  // Une tâche seule déjà cochée ne s'affiche plus (comme les terminées d'une fiche), la recherche la retrouve.
+  const mine = notesEspace(), mineT = mine.slice().sort((a, b) => (b.maj || 0) - (a.maj || 0)), actives = mineT.filter(n => !soloFait(n));
   const fs = dossiers();
-  const cnt = id => { const ids = [id, ...fs.filter(f => f.p === id).map(f => f.id)]; return mineT.filter(n => ids.includes(n.f)).length; };
+  const cnt = id => { const ids = [id, ...fs.filter(f => f.p === id).map(f => f.id)]; return actives.filter(n => ids.includes(n.f)).length; };
   const tops = fs.filter(f => !f.p && f.m === S.mode);
   if (S.folder !== 'all' && fMode(S.folder) !== S.mode) S.folder = 'all';
-  let fl = `<button type="button" data-folder="all" aria-pressed="${S.folder === 'all'}">Tous les dossiers <span class="c">${mineT.length}</span></button>`;
+  const visiblesT = actives.filter(n => !fMasque(n.f));
+  const mq = f => fMasque(f.id) ? ' masque" title="Masqué dans « Tous les dossiers »' : '';
+  let fl = `<button type="button" data-folder="all" aria-pressed="${S.folder === 'all'}">Tous les dossiers <span class="c">${visiblesT.length}</span></button>`;
   tops.forEach(f => {
-    fl += `<button type="button" data-folder="${f.id}" aria-pressed="${S.folder === f.id}">${esc(f.n)} <span class="c">${cnt(f.id)}</span></button>`;
-    fs.filter(c => c.p === f.id).forEach(c => { fl += `<button type="button" class="child" data-folder="${c.id}" aria-pressed="${S.folder === c.id}">${esc(c.n)} <span class="c">${cnt(c.id)}</span></button>`; });
+    fl += `<button type="button" class="${mq(f)}" data-folder="${f.id}" aria-pressed="${S.folder === f.id}">${esc(f.n)} <span class="c">${cnt(f.id)}</span></button>`;
+    fs.filter(c => c.p === f.id).forEach(c => { fl += `<button type="button" class="child${mq(c)}" data-folder="${c.id}" aria-pressed="${S.folder === c.id}">${esc(c.n)} <span class="c">${cnt(c.id)}</span></button>`; });
   });
   fl += '<button type="button" class="manage" data-goset="set-dossiers">Gérer les dossiers</button>';
   const q = S.q.trim().toLowerCase();
   let list, head = '', subs = '';
   if (q) {
-    list = mineT.filter(n => (n.title + ' ' + (n.items || []).map(i => i.t).join(' ') + ' ' + texteDe(n.html)).toLowerCase().includes(q));
+    list = mineT.filter(n => (n.title + ' ' + blocs(n).map(b => estTache(b) ? b.t : texteDe(b.x)).join(' ')).toLowerCase().includes(q));
     head = `<div class="crumb"><h2>Recherche « ${esc(S.q)} » · ${list.length} résultat${list.length > 1 ? 's' : ''}</h2></div>`;
   } else if (S.folder === 'all') {
-    list = mineT; head = `<div class="crumb"><h2>${tout ? 'Toutes les listes et notes' : S.nt === 'taches' ? 'Toutes les listes de tâches' : 'Toutes les notes'}</h2></div>`;
+    list = visiblesT; head = '<div class="crumb"><h2>Toutes les fiches</h2></div>';
   } else {
-    const f = dossier(S.folder); list = mineT.filter(n => n.f === S.folder);
+    const f = dossier(S.folder); list = actives.filter(n => n.f === S.folder);
     const parent = f.p && dossier(f.p);
     head = `<div class="crumb">${parent ? `<button type="button" data-folder="${parent.id}">${esc(parent.n)}</button><h2>›</h2>` : ''}<h2>${esc(f.n)}</h2></div>`;
     const kids = fs.filter(c => c.p === f.id);
@@ -887,16 +916,16 @@ function renderNotes() {
   }
   const pin = list.filter(n => n.pin), rest = list.filter(n => !n.pin), showF = S.folder === 'all' || !!q;
   let grid;
-  if (!list.length) grid = `<div class="empty-state"><strong>${q ? 'Rien trouvé' : 'Rien ici pour l\'instant'}</strong>${q ? 'Essaie un autre mot.' : `Touche ${tout ? '« + Liste » ou « + Note »' : `« + ${S.nt === 'taches' ? 'Liste de tâches' : 'Note'} »`} pour en créer une${S.folder !== 'all' ? ' dans ce dossier' : ''}.`}</div>`;
+  if (!list.length) grid = `<div class="empty-state"><strong>${q ? 'Rien trouvé' : 'Rien ici pour l\'instant'}</strong>${q ? 'Essaie un autre mot.' : `Écris une tâche ci-dessus, ou touche « + Fiche » pour mêler texte et tâches${S.folder !== 'all' ? ' dans ce dossier' : ''}.`}</div>`;
   else if (pin.length && rest.length) grid = `<h2>Épinglées à l'accueil</h2><div class="grid">${pin.map(n => cardHTML(n, showF)).join('')}</div><h2>Autres</h2><div class="grid">${rest.map(n => cardHTML(n, showF)).join('')}</div>`;
   else grid = `<div class="grid">${list.map(n => cardHTML(n, showF)).join('')}</div>`;
-  const nT = mine.filter(n => n.type === 'list').length, nN = mine.filter(n => n.type === 'text').length;
+  const ouQ = S.folder !== 'all' ? esc(dossierNom(S.folder)) : esc(dossierNom(dossierParDefaut()));
   $('#v-notes').innerHTML = `<div class="notes">
     <div class="folders" role="group" aria-label="Dossiers">${fl}</div>
     <div class="notes-main">
-      <div class="nbar"><div class="seg" role="group" aria-label="Type"><button type="button" data-nt="tout" aria-pressed="${tout}">Tout <small>${nT + nN}</small></button><button type="button" data-nt="taches" aria-pressed="${S.nt === 'taches'}">Tâches <small>${nT}</small></button><button type="button" data-nt="notes" aria-pressed="${S.nt === 'notes'}">Notes <small>${nN}</small></button></div>
-        ${tout ? '<span class="nbtns"><button class="btn primary" type="button" data-new="list">+ Liste</button><button class="btn primary" type="button" data-new="text">+ Note</button></span>' : `<button class="btn primary" type="button" data-new="${type}">+ ${S.nt === 'taches' ? 'Liste de tâches' : 'Note'}</button>`}</div>
-      <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Chercher dans les ${tout ? 'notes et tâches' : S.nt === 'taches' ? 'tâches' : 'notes'} ${S.mode === 'raf' ? 'RAF' : 'perso'}" value="${esc(S.q)}" autocomplete="off"></label>
+      <div class="nbar"><form class="qtask" id="quick-task"><span aria-hidden="true">+</span><input id="qt-notes" placeholder="Nouvelle tâche (Entrée pour l'ajouter)" autocomplete="off" aria-label="Nouvelle tâche seule" enterkeyhint="done"><small>${ouQ}</small></form>
+        <button class="btn primary" type="button" data-new="text">+ Fiche</button></div>
+      <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Chercher dans les fiches ${S.mode === 'raf' ? 'RAF' : 'perso'}" value="${esc(S.q)}" autocomplete="off"></label>
       ${head}${subs}${grid}
     </div></div>`;
 }
@@ -928,10 +957,11 @@ function renderParams() {
     return `<div class="set-row${f.p ? ' child' : ''}"><input class="in" value="${esc(f.n)}" data-f-name="${f.id}" aria-label="Nom du dossier">
       <select data-f-parent="${f.id}" aria-label="Ranger dans" ${hasKids ? 'disabled title="Ce dossier contient des sous-dossiers"' : ''}><option value="">Dossier principal</option>${parents.map(p => `<option value="${p.id}" ${f.p === p.id ? 'selected' : ''}>dans ${esc(p.n)}</option>`).join('')}</select>
       <span class="cmeta">${nb} élément${nb > 1 ? 's' : ''}</span>
+      <label class="chk" title="Son contenu n'apparaît plus dans « Tous les dossiers » (recherche et accueil inchangés)"><input type="checkbox" data-f-hide="${f.id}" ${f.h ? 'checked' : ''}${f.p && dossier(f.p) && dossier(f.p).h ? ' disabled' : ''}> Masqué dans « Tous »</label>
       <button type="button" class="btn small${S.fDel === f.id ? ' danger' : ''}" data-f-del="${f.id}">${S.fDel === f.id ? (nb ? 'Confirmer (contenu déplacé)' : 'Confirmer') : 'Supprimer'}</button></div>`;
   }).join('') || '<p class="cmeta">Aucun dossier.</p>';
   const dossiersSec = `<section class="set-sec" id="set-dossiers"><h3>Dossiers des notes et tâches</h3>
-    <p class="cmeta">Renomme, range un dossier dans un autre ou supprime-le. Ce qu'il contient part dans le dossier au-dessus.</p>
+    <p class="cmeta">Renomme, range un dossier dans un autre ou supprime-le. Ce qu'il contient part dans le dossier au-dessus. Un dossier « Masqué dans Tous » garde son contenu : on le voit en ouvrant le dossier, la recherche le trouve et ses tâches urgentes et notes épinglées restent sur l'accueil.</p>
     <h4>Perso</h4><div class="set-rows">${fRows('perso')}</div>
     <h4>RAF</h4><div class="set-rows">${fRows('raf')}</div>
     <form class="set-row" id="f-add"><input class="in" id="fa-n" placeholder="Nouveau dossier" autocomplete="off" aria-label="Nom du nouveau dossier">
@@ -1009,16 +1039,21 @@ function cocher(it, ok) { if (!it) return; it.ok = ok; if (ok) it.okT = Date.now
 function purgerTerminees() {
   const now = Date.now();
   Object.values(DB.notes).forEach(n => {
-    if (n.suppr || n._neuf || n.type !== 'list' || !Array.isArray(n.items) || n.id === S.open) return;
+    if (n.suppr || n._neuf || n.type === 'text' || !Array.isArray(n.items) || n.id === S.open) return;
     let change = false;
     // Déjà cochée avant cette version (sans heure) : le compte des 7 jours démarre maintenant.
-    n.items.forEach(it => { if (it.ok && !it.okT) { it.okT = now; change = true; } });
-    const garde = n.items.filter(it => !(it.ok && now - it.okT >= SEPT_JOURS));
-    if (garde.length !== n.items.length) { n.items = garde; change = true; }
+    n.items.forEach(it => { if (estTache(it) && it.ok && !it.okT) { it.okT = now; change = true; } });
+    const garde = n.items.filter(it => !(estTache(it) && it.ok && now - it.okT >= SEPT_JOURS));
+    if (garde.length !== n.items.length) {
+      n.items = garde; change = true;
+      if (!String(n.title || '').trim() && !garde.some(blocUtile)) n.suppr = true; // tâche seule terminée : la carte s'en va
+    }
     if (change) enregistrer('notes', n);
   });
 }
 
+// Gras et ☐ : le curseur reste dans le texte quand on touche le bouton.
+document.addEventListener('mousedown', e => { if (e.target.closest && e.target.closest('#ed-bold, #ed-ck')) e.preventDefault(); });
 // Classer les tâches : appui sur la poignée, on fait glisser la ligne, l'ordre est gardé au lâcher.
 let DRAG = null;
 document.addEventListener('pointerdown', e => {
@@ -1044,9 +1079,10 @@ function finDrag(e) {
   const { li, ul, n } = DRAG; DRAG = null;
   li.classList.remove('drag'); ul.classList.remove('dragging');
   const ordre = [...ul.querySelectorAll('[data-row]')].map(x => +x.dataset.row);
-  const avant = n.items.map((it, i) => i).filter(i => !n.items[i].ok);
+  const fait = it => estTache(it) && it.ok;
+  const avant = n.items.map((it, i) => i).filter(i => !fait(n.items[i]));
   if (ordre.join() === avant.join()) return;
-  n.items = [...ordre.map(i => n.items[i]), ...n.items.filter(it => it.ok)];
+  n.items = [...ordre.map(i => n.items[i]), ...n.items.filter(fait)];
   touch(n); renderEditor();
 }
 document.addEventListener('pointerup', finDrag);
@@ -1103,47 +1139,145 @@ function pucesAuto(rt) {
   nr.collapse(true); s.removeAllRanges(); s.addRange(nr);
   return true;
 }
-function openEditor(id) { if (!DB.notes[id]) return; S.open = id; S.delArm = false; renderEditor(); $('#ov-editor').hidden = false; }
+// Fiche : texte et tâches mélangés librement, dans l'ordre où on les écrit.
+function openEditor(id) { const n = DB.notes[id]; if (!n) return; versFiche(n); S.open = id; S.delArm = false; renderEditor(); $('#ov-editor').hidden = false; }
+function dossierParDefaut() {
+  const fs = dossiers();
+  return S.view === 'notes' && S.folder !== 'all' && dossier(S.folder) ? S.folder : ((fs.find(x => !x.p && x.m === S.mode) || {}).id || '');
+}
+// Place le curseur à la fin d'un champ ou d'un bloc de texte.
+function focusFin(el) {
+  if (!el) return; el.focus();
+  if (el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  else { const l = el.value.length; try { el.setSelectionRange(l, l); } catch (err) { } }
+}
 function renderEditor(keepFocus) {
   const n = note(); if (!n) return;
+  versFiche(n);
   $('#editor').style.setProperty('--nc', `var(--n-${COLORS.some(c => c[0] === n.color) ? n.color : 'default'})`);
-  $('#ed-title').value = n.title || ''; $('#ed-title').placeholder = n.type === 'list' ? 'Nom de la liste' : 'Titre';
+  $('#ed-title').value = n.title || ''; $('#ed-title').placeholder = 'Titre (facultatif)';
   $('#ed-pin').setAttribute('aria-pressed', !!n.pin);
-  $('#ed-bold').hidden = n.type !== 'text';
   $('#ed-colors').innerHTML = COLORS.map(([k, l]) => `<button type="button" data-color="${k}" style="--sc:var(--n-${k})" aria-label="${l}" title="${l}" aria-pressed="${n.color === k}"></button>`).join('');
   const fs = dossiers();
   $('#ed-folder').innerHTML = fs.map(f => `<option value="${f.id}" ${f.id === n.f ? 'selected' : ''}>${f.m === 'raf' ? 'RAF' : 'Perso'} · ${esc(dossierNom(f.id))}</option>`).join('') + (dossier(n.f) ? '' : '<option value="" selected>Sans dossier</option>');
   const del = $('#ed-del'); del.textContent = S.delArm ? 'Confirmer la suppression' : 'Supprimer'; del.classList.toggle('danger', S.delArm);
   $('#ed-meta').textContent = n._neuf ? 'Nouvelle' : `Modification : ${quand(n.maj)}`;
   const body = $('#ed-body');
-  if (n.type === 'list') {
-    const rows = (n.items || []).map((it, i) => ({ it, i })), open = rows.filter(o => !o.it.ok), done = rows.filter(o => o.it.ok);
-    const row = o => `<li class="${o.it.ok ? 'ok' : ''}${o.it.urg && !o.it.ok ? ' urgent' : ''}" data-row="${o.i}">${o.it.ok ? '' : `<span class="grip" data-grip="${o.i}" aria-hidden="true" title="Glisser pour classer">${GRIP}</span>`}<input type="checkbox" ${o.it.ok ? 'checked' : ''} data-ed-idx="${o.i}" aria-label="Fait : ${esc(o.it.t)}"><input class="it" value="${esc(o.it.t)}" data-ed-text="${o.i}" aria-label="Tâche">${o.it.ok ? '' : `<button type="button" class="fl" data-ed-urg="${o.i}" aria-pressed="${!!o.it.urg}" aria-label="Urgente" title="${o.it.urg ? 'Retirer l\'urgence' : 'Marquer urgente (visible à l\'accueil)'}">${FLAG}</button>`}<button type="button" class="x" data-ed-del="${o.i}" aria-label="Retirer la tâche">×</button></li>`;
-    const wasOpen = body.querySelector('details') && body.querySelector('details').open;
-    body.innerHTML = `<p class="ed-hint">Le drapeau rend une tâche urgente : elle remonte sur l'accueil. La poignée ⋮⋮ fait glisser une tâche pour la classer. Une tâche terminée disparaît seule au bout de 7 jours.</p><ul class="ed-list" id="ed-open">${open.map(row).join('')}</ul>
-      <form class="add-item" id="add-item"><span>+</span><input id="new-item" placeholder="Nouvelle tâche" autocomplete="off" aria-label="Nouvelle tâche" enterkeyhint="enter"></form>
-      ${done.length ? `<details class="done"${wasOpen ? ' open' : ''}><summary>${done.length} terminée${done.length > 1 ? 's' : ''}</summary><ul class="ed-list">${done.map(row).join('')}</ul></details>` : ''}`;
-    if (keepFocus === true) $('#new-item').focus();
-  } else if (!body.querySelector('#rt') || keepFocus !== 'text') {
-    body.innerHTML = `<div class="rt" id="rt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texte de la note">${propre(n.html) || '<p><br></p>'}</div>`;
+  const rows = n.items.map((it, i) => ({ it, i }));
+  const ouverts = rows.filter(o => !(estTache(o.it) && o.it.ok)), faites = rows.filter(o => estTache(o.it) && o.it.ok);
+  const grip = i => `<span class="grip" data-grip="${i}" aria-hidden="true" title="Glisser pour classer">${GRIP}</span>`;
+  const tache = o => `<li class="${o.it.ok ? 'ok' : ''}${o.it.urg && !o.it.ok ? ' urgent' : ''}" data-row="${o.i}">${o.it.ok ? '' : grip(o.i)}<input type="checkbox" ${o.it.ok ? 'checked' : ''} data-ed-idx="${o.i}" aria-label="Fait : ${esc(o.it.t)}"><input class="it" value="${esc(o.it.t)}" data-ed-text="${o.i}" aria-label="Tâche" enterkeyhint="enter" autocomplete="off">${o.it.ok ? '' : `<button type="button" class="fl" data-ed-urg="${o.i}" aria-pressed="${!!o.it.urg}" aria-label="Urgente" title="${o.it.urg ? 'Retirer l\'urgence' : 'Marquer urgente (visible à l\'accueil)'}">${FLAG}</button>`}<button type="button" class="x" data-ed-del="${o.i}" aria-label="Retirer la tâche">×</button></li>`;
+  const texte = o => `<li class="tx" data-row="${o.i}">${grip(o.i)}<div class="rt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texte" data-rt="${o.i}">${propre(o.it.x)}</div></li>`;
+  const dernier = ouverts[ouverts.length - 1];
+  // Un bloc de texte vide en bas, prêt à écrire, quand la fiche finit par une tâche (ou est vide).
+  const fantome = !dernier || estTache(dernier.it) ? `<li class="tx ghost"><span class="grip" aria-hidden="true">${GRIP}</span><div class="rt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texte" data-rt="new" data-ph="${ouverts.length ? 'Texte…' : 'Écris ici, ou ajoute une tâche juste en dessous'}"></div></li>` : '';
+  const wasOpen = body.querySelector('details') && body.querySelector('details').open;
+  body.innerHTML = `<ul class="ed-list" id="ed-open">${ouverts.map(o => estTache(o.it) ? tache(o) : texte(o)).join('')}${fantome}</ul>
+    <form class="add-item" id="add-item"><span>+</span><input id="new-item" placeholder="Nouvelle tâche" autocomplete="off" aria-label="Nouvelle tâche" enterkeyhint="enter"></form>
+    ${faites.length ? `<details class="done"${wasOpen ? ' open' : ''}><summary>${faites.length} terminée${faites.length > 1 ? 's' : ''}</summary><ul class="ed-list">${faites.map(tache).join('')}</ul></details>` : ''}
+    <p class="ed-hint">☐ change la ligne où se trouve le curseur en tâche. Le drapeau rend une tâche urgente (elle remonte sur l'accueil), la poignée ⋮⋮ sert à classer. Une tâche terminée disparaît seule au bout de 7 jours.</p>`;
+  if (keepFocus === true) $('#new-item').focus();
+  else if (keepFocus && keepFocus.k) {
+    const el = keepFocus.k === 'rt' ? body.querySelector(`[data-rt="${keepFocus.i}"]`) : body.querySelector(`[data-ed-text="${keepFocus.i}"]`);
+    focusFin(el);
   }
+}
+// Garde le texte d'un bloc (le bloc vide du bas devient un vrai bloc à la première lettre).
+function garderTexte(rt, n) {
+  const html = propre(rt.innerHTML);
+  if (rt.dataset.rt === 'new') {
+    if (!texteDe(html) && !/<(ul|li)/i.test(html)) return;
+    n.items.push({ x: html }); const i = n.items.length - 1;
+    rt.dataset.rt = i; delete rt.dataset.ph;
+    const li = rt.closest('li'); li.classList.remove('ghost'); li.dataset.row = i;
+    const g = li.querySelector('.grip'); if (g) { g.dataset.grip = i; g.title = 'Glisser pour classer'; }
+  } else { const b = n.items[+rt.dataset.rt]; if (!b || estTache(b)) return; b.x = html; }
+  touch(n);
+}
+// Bloc de texte qui contient le curseur.
+function rtCourant() {
+  const s = getSelection(); if (!s.rangeCount) return null;
+  const nd = s.getRangeAt(0).startContainer, el = nd.nodeType === 1 ? nd : nd.parentNode;
+  return el && el.closest ? el.closest('#ed-body [data-rt]') : null;
+}
+const fragHTML = r => { const d = document.createElement('div'); d.appendChild(r.cloneContents()); return propre(d.innerHTML); };
+// Bouton ☐ : la ligne sous le curseur devient une tâche (le texte au-dessus et en dessous reste du texte).
+function ligneEnTache(n) {
+  const rt = rtCourant();
+  if (!rt) { n.items.push({ t: '' }); touch(n); renderEditor({ k: 'it', i: n.items.length - 1 }); return; }
+  const s = getSelection(), nd = s.getRangeAt(0).startContainer;
+  let haut = nd === rt ? (rt.childNodes[s.getRangeAt(0).startOffset] || rt.lastChild) : nd;
+  if (!haut) { // bloc vide
+    if (rt.dataset.rt === 'new') { n.items.push({ t: '' }); touch(n); renderEditor({ k: 'it', i: n.items.length - 1 }); return; }
+    n.items[+rt.dataset.rt] = { t: '' }; touch(n); renderEditor({ k: 'it', i: +rt.dataset.rt }); return;
+  }
+  while (haut.parentNode !== rt) haut = haut.parentNode;
+  let debut, fin;
+  if (/^(UL|OL)$/.test(haut.nodeName)) {
+    let li = nd.nodeType === 1 ? nd : nd.parentNode; li = li.closest('li');
+    if (!li || !haut.contains(li)) li = haut.querySelector('li') || haut;
+    debut = fin = li;
+  } else if (haut.nodeType === 1 && /^(P|DIV|H\d|BLOCKQUOTE)$/.test(haut.nodeName)) { debut = fin = haut; }
+  else { // texte posé directement dans le bloc : la ligne va d'un retour à la ligne au suivant
+    const coupe = x => !x || x.nodeName === 'BR' || /^(P|DIV|UL|OL|H\d|BLOCKQUOTE)$/.test(x.nodeName);
+    if (haut.nodeName === 'BR') { debut = fin = haut; }
+    else {
+      debut = haut; while (!coupe(debut.previousSibling)) debut = debut.previousSibling;
+      fin = haut; while (!coupe(fin.nextSibling)) fin = fin.nextSibling;
+      if (fin.nextSibling && fin.nextSibling.nodeName === 'BR') fin = fin.nextSibling;
+    }
+  }
+  const ligne = (debut === fin ? debut.textContent : (() => { const r = document.createRange(); r.setStartBefore(debut); r.setEndAfter(fin); return r.toString(); })()).replace(/\s+/g, ' ').trim().replace(/^[-–•*]\s*/, '');
+  const ra = document.createRange(); ra.setStart(rt, 0); ra.setEndBefore(debut);
+  const rb = document.createRange(); rb.setStartAfter(fin); rb.setEnd(rt, rt.childNodes.length);
+  const avant = fragHTML(ra), apres = fragHTML(rb);
+  const neuf = [];
+  if (texteDe(avant)) neuf.push({ x: avant });
+  neuf.push({ t: ligne });
+  if (texteDe(apres)) neuf.push({ x: apres });
+  let pos;
+  if (rt.dataset.rt === 'new') { pos = n.items.length; n.items.push(...neuf); }
+  else { pos = +rt.dataset.rt; n.items.splice(pos, 1, ...neuf); }
+  const iT = pos + (texteDe(avant) ? 1 : 0);
+  touch(n); renderEditor({ k: 'it', i: iT });
+}
+// À la fermeture : blocs vides retirés, textes voisins fusionnés, fiche vide supprimée.
+const enBloc = h => /^\s*<(p|div|ul|ol|h\d|blockquote)\b/i.test(h) ? h : `<div>${h}</div>`;
+function nettoyerFiche(n) {
+  if (n.type !== 'mix') return false;
+  const avant = JSON.stringify(n.items), garde = [];
+  n.items.forEach(b => {
+    if (estTache(b)) { if (String(b.t || '').trim()) garde.push(b); return; }
+    if (!texteDe(b.x) && !/<li/i.test(b.x || '')) return;
+    const prec = garde[garde.length - 1];
+    if (prec && !estTache(prec)) prec.x = enBloc(prec.x) + enBloc(b.x); else garde.push(Object.assign({}, b));
+  });
+  n.items = garde;
+  return JSON.stringify(garde) !== avant;
 }
 function closeEditor() {
   const n = note();
   if (n) {
-    const vide = !String(n.title || '').trim() && (n.type === 'list' ? !(n.items || []).length : !texteDe(n.html));
+    const change = nettoyerFiche(n);
+    const vide = !String(n.title || '').trim() && !blocs(n).some(blocUtile);
     if (n._neuf) delete DB.notes[n.id];
     else if (vide) { n.suppr = true; enregistrer('notes', n); }
+    else if (change) touch(n);
   }
   S.open = null; $('#ov-editor').hidden = true; render();
 }
-function newNote(type) {
-  const fs = dossiers();
-  const f = S.view === 'notes' && S.folder !== 'all' ? S.folder : ((fs.find(x => !x.p && x.m === S.mode) || {}).id || '');
-  const n = { id: idNouveau('n'), title: '', f, type, color: 'default', pin: false, maj: Date.now(), items: [], html: '', _neuf: true };
+function newNote() {
+  const n = { id: idNouveau('n'), title: '', f: dossierParDefaut(), type: 'mix', color: 'default', pin: false, maj: Date.now(), items: [], _neuf: true };
   DB.notes[n.id] = n; // gardée seulement à la première saisie
-  $('#ov-add').hidden = true; if (S.nt !== 'tout') S.nt = type === 'list' ? 'taches' : 'notes';
+  $('#ov-add').hidden = true;
   openEditor(n.id); setTimeout(() => $('#ed-title').focus(), 30);
+}
+// Tâche seule : une petite carte sans titre, cochable directement depuis la liste.
+function ajouterTacheSeule(v) {
+  const f = dossierParDefaut();
+  const n = { id: idNouveau('n'), title: '', f, type: 'mix', color: 'default', pin: false, maj: Date.now(), items: [{ t: v }] };
+  enregistrer('notes', n);
+  return f;
 }
 function goSection(id) {
   S.view = 'parametres';
@@ -1156,6 +1290,7 @@ function goSection(id) {
 document.addEventListener('click', e => {
   const t = e.target;
   if (guideClic(t)) return;
+  if (t.closest('#toast-act')) { const a = toastAct; toastAct = null; clearTimeout(toastT); $('#toast').hidden = true; if (a) a(); return; }
   const md = t.closest('[data-mode]');
   if (md) { S.mode = md.dataset.mode; LS.set('mode', S.mode); S.q = ''; if (S.view === 'parametres') { S.view = 'accueil'; history.pushState(null, '', '#accueil'); } render(); window.scrollTo(0, 0); return; }
   const nw = t.closest('[data-new]');
@@ -1245,9 +1380,10 @@ document.addEventListener('click', e => {
     if (t.closest('#ed-dup')) {
       if (n._neuf) return;
       const c = JSON.parse(JSON.stringify(n)); c.id = idNouveau('n'); c.title = (n.title || 'Sans titre') + ' (copie)'; c.pin = false;
-      if (c.items) c.items.forEach(i => { i.ok = false; i.urg = false; delete i.okT; });
+      const aTaches = (c.items || []).some(estTache);
+      (c.items || []).forEach(i => { if (estTache(i)) { i.ok = false; i.urg = false; delete i.okT; } });
       enregistrer('notes', c);
-      openEditor(c.id); toast(n.type === 'list' ? 'Copie créée, cases décochées' : 'Copie créée : renomme-la (ex. Déroulé REIMS)'); setTimeout(() => $('#ed-title').select(), 30); return;
+      openEditor(c.id); toast(aTaches ? 'Copie créée, cases décochées' : 'Copie créée : renomme-la (ex. Déroulé REIMS)'); setTimeout(() => $('#ed-title').select(), 30); return;
     }
     if (t.closest('#ed-del')) {
       if (!S.delArm) { S.delArm = true; renderEditor('text'); return; }
@@ -1255,24 +1391,45 @@ document.addEventListener('click', e => {
       S.open = null; $('#ov-editor').hidden = true; render(); toast('Supprimée'); return;
     }
     if (t.closest('#ed-close') || t === $('#ov-editor')) { closeEditor(); return; }
-    if (t.closest('#ed-bold')) { document.execCommand('bold'); const r = $('#rt'); if (r) { n.html = propre(r.innerHTML); touch(n); } return; }
+    if (t.closest('#ed-bold')) { const r = rtCourant(); if (!r) { toast('Place le curseur dans un texte'); return; } document.execCommand('bold'); garderTexte(r, n); return; }
+    if (t.closest('#ed-ck')) { ligneEnTache(n); return; }
   }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (!$('#ov-img').hidden) $('#ov-img').hidden = true; else if (!$('#ov-move').hidden) fermerMove(); else if (!$('#ov-meal').hidden) fermerRepas(); else if (!$('#ov-place').hidden) fermerPlace(); else if (!$('#ov-ev').hidden) fermerEv(); else if (!$('#ov-editor').hidden) closeEditor(); else $('#ov-add').hidden = true; }
   if (e.key === 'Enter' && e.target.matches('[data-open]')) openEditor(e.target.dataset.open);
+  // Dans une tâche : Entrée ajoute la tâche suivante, Entrée sur une tâche vide repasse en texte, Effacer sur une tâche vide la retire.
+  const ti = e.target.matches && e.target.matches('#ed-open [data-ed-text]') ? e.target : null, n = ti && note();
+  if (!n || e.isComposing) return;
+  const i = +ti.dataset.edText, vide = !ti.value.trim();
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (!vide) { n.items.splice(i + 1, 0, { t: '' }); touch(n); renderEditor({ k: 'it', i: i + 1 }); return; }
+    const prec = n.items[i - 1];
+    if (prec && !estTache(prec)) { n.items.splice(i, 1); prec.x = enBloc(prec.x) + '<div><br></div>'; touch(n); renderEditor({ k: 'rt', i: i - 1 }); }
+    else { n.items[i] = { x: '' }; touch(n); renderEditor({ k: 'rt', i }); }
+    return;
+  }
+  if (e.key === 'Backspace' && vide) {
+    e.preventDefault();
+    n.items.splice(i, 1); touch(n);
+    let j = i - 1; while (j >= 0 && estTache(n.items[j]) && n.items[j].ok) j--;
+    renderEditor(j >= 0 ? { k: estTache(n.items[j]) ? 'it' : 'rt', i: j } : undefined);
+  }
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.matches('[data-card]')) {
-    const n = DB.notes[t.dataset.card], it = n && n.items[+t.dataset.idx]; if (!it) return;
-    cocher(it, t.checked); enregistrer('notes', n);
-    setTimeout(() => { render(); toast(`Fait : ${it.t}`); }, 180); return;
+    const n = DB.notes[t.dataset.card], it = n && blocs(n)[+t.dataset.idx]; if (!it || !estTache(it)) return;
+    const ok = t.checked; cocher(it, ok); enregistrer('notes', n);
+    const idx = +t.dataset.idx, annuler = () => { const m = DB.notes[n.id], b = m && !m.suppr && blocs(m)[idx]; if (!b || !estTache(b)) return; cocher(b, !ok); enregistrer('notes', m); render(); };
+    setTimeout(() => { render(); toast(ok ? `Fait : ${it.t}` : `Décochée : ${it.t}`, annuler); }, 180); return;
   }
   if (t.matches('[data-ed-idx]')) { const n = note(); cocher(n.items[+t.dataset.edIdx], t.checked); touch(n); renderEditor(); return; }
   if (t.id === 'ed-folder') { const n = note(); n.f = t.value; touch(n); toast(`Rangée dans ${dossierNom(t.value)}`); return; }
   if (t.matches('[data-f-parent]')) { const f = dossier(t.dataset.fParent); if (t.value) f.p = t.value; else delete f.p; enregistrer('dossiers', f); renderParams(); return; }
   if (t.matches('[data-f-name]')) { renderParams(); return; }
+  if (t.matches('[data-f-hide]')) { const f = dossier(t.dataset.fHide); if (!f) return; if (t.checked) f.h = true; else delete f.h; enregistrer('dossiers', f); renderParams(); toast(t.checked ? `« ${f.n} » masqué dans « Tous les dossiers »` : `« ${f.n} » de nouveau visible dans « Tous »`); return; }
   if (t.matches('[data-cal-sp]')) {
     const c = calInfo(t.dataset.calSp); if (!c) return;
     const v = Object.assign({}, regAgendas(), { [c.id]: t.value });
@@ -1317,16 +1474,17 @@ document.addEventListener('input', e => {
   if (!n) return;
   if (t.id === 'ed-title') { n.title = t.value; touch(n); return; }
   if (t.matches('[data-ed-text]')) { n.items[+t.dataset.edText].t = t.value; touch(n); return; }
-  if (t.id === 'rt') { if (!e.isComposing) pucesAuto(t); n.html = propre(t.innerHTML); touch(n); }
+  const rt = t.closest && t.closest('#ed-body [data-rt]');
+  if (rt) { if (!e.isComposing) pucesAuto(rt); garderTexte(rt, n); }
 });
 // Clavier du téléphone : la saisie peut se terminer après l'espace, on revérifie à ce moment-là.
 document.addEventListener('compositionend', e => {
-  const n = note(); if (!n || e.target.id !== 'rt') return;
-  if (pucesAuto(e.target)) { n.html = propre(e.target.innerHTML); touch(n); }
+  const n = note(), rt = n && e.target.closest && e.target.closest('#ed-body [data-rt]'); if (!rt) return;
+  if (pucesAuto(rt)) garderTexte(rt, n);
 });
 // Coller du texte dans une note : seulement le texte, sans la mise en forme du site d'origine.
 document.addEventListener('paste', e => {
-  if (e.target.closest && e.target.closest('#rt')) { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain')); }
+  if (e.target.closest && e.target.closest('#ed-body [data-rt]')) { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain')); }
 });
 document.addEventListener('submit', e => {
   e.preventDefault();
@@ -1348,7 +1506,15 @@ document.addEventListener('submit', e => {
   }
   if (id === 'add-item') {
     const i = $('#new-item'), v = i.value.trim(); if (!v) return; const n = note();
-    const fd = n.items.findIndex(x => x.ok); n.items.splice(fd < 0 ? n.items.length : fd, 0, { t: v }); touch(n); renderEditor(true); return;
+    n.items.push({ t: v }); touch(n); renderEditor(true); return;
+  }
+  if (id === 'quick-task' || id === 'add-task') {
+    const champ = e.target.querySelector('input'), v = champ.value.trim(); if (!v || !CLE) return;
+    const f = ajouterTacheSeule(v); champ.value = '';
+    if (id === 'add-task') $('#ov-add').hidden = true;
+    render(); toast(`Tâche ajoutée dans ${dossierNom(f)}`);
+    if (id === 'quick-task') { const q = $('#qt-notes'); if (q) q.focus(); }
+    return;
   }
   if (id === 'f-add') {
     const nm = $('#fa-n').value.trim(); if (!nm) return;

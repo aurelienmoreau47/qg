@@ -553,6 +553,7 @@ button.ev:hover .t,button.ev.all:hover{text-decoration:underline}
 .folders button[aria-pressed="true"] .c{color:inherit;opacity:.75}
 .folders button.child{display:none}
 .folders .manage{border-style:dashed;color:var(--muted)}
+.folders button.masque:not([aria-pressed="true"]){opacity:.55;font-style:italic}
 @media (min-width:900px){
   .folders{flex-direction:column;overflow:visible;gap:2px}
   .folders button{border:0;background:transparent;border-radius:10px;justify-content:space-between;padding:8px 10px}
@@ -615,7 +616,7 @@ button.ev:hover .t,button.ev.all:hover{text-decoration:underline}
 .ed-title{flex:1;min-width:0;border:0;background:transparent;font-family:var(--f-display);font-size:23px;font-weight:600;outline:none;padding:4px 0}
 .ed-body{overflow-y:auto;padding:4px 18px 10px;flex:1}
 .ed-list{list-style:none;margin:0;padding:0}
-.ed-list li{display:flex;align-items:center;gap:6px;border-bottom:1px solid color-mix(in srgb,var(--ink) 8%,transparent)}
+.ed-list>li{display:flex;align-items:center;gap:6px;border-bottom:1px solid color-mix(in srgb,var(--ink) 8%,transparent)}
 .ed-list input[type=checkbox]{width:18px;height:18px;flex-shrink:0;accent-color:var(--accent)}
 .ed-list .it{flex:1;min-width:0;border:0;background:transparent;padding:9px 0;outline:none}
 .ed-list li.urgent .it{color:var(--danger);font-weight:600}
@@ -658,6 +659,28 @@ button.ev:hover .t,button.ev.all:hover{text-decoration:underline}
 .ed-list li.drag{background:var(--surface-2);box-shadow:0 4px 14px rgba(0,0,0,.14);border-radius:8px;position:relative;z-index:2}
 .ed-list li.drag .grip{cursor:grabbing;opacity:1}
 .ed-list li.ok{padding-left:28px}
+.ed-list>li.tx{align-items:flex-start}
+.ed-list>li.tx .grip{margin-top:2px}
+.ed-list>li.tx .rt{flex:1;min-width:0;min-height:0;padding:7px 0}
+.ed-list>li.ghost .grip{visibility:hidden}
+.ed-list>li.ghost .rt{min-height:60px}
+.ed-list>li.ghost .rt:empty::before{content:attr(data-ph);color:var(--muted);pointer-events:none}
+.ed-list>li.ghost:only-child .rt{min-height:120px}
+#ed-ck svg{width:19px;height:19px}
+.nbar .qtask{flex:1 1 260px}
+.card.solo{padding:11px 14px}
+.card.solo header{align-items:flex-start}
+.card.solo .ck{display:flex;gap:10px;align-items:flex-start;font-size:15px;cursor:pointer;flex:1;min-width:0;overflow-wrap:anywhere}
+.card.solo .ck input{width:18px;height:18px;margin:1px 0 0;flex-shrink:0;accent-color:var(--accent)}
+.card.solo .ck .u{color:var(--danger);font-weight:600}
+.card.solo .ck input:checked+span{text-decoration:line-through;color:var(--muted)}
+.mixprev{display:flex;flex-direction:column;gap:6px}
+.qtask{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:4px 12px}
+.qtask span{color:var(--muted);font-size:20px;line-height:1}
+.qtask input{flex:1;min-width:0;border:0;background:transparent;padding:9px 0;outline:none;font-size:15px}
+.qtask small{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.toast{display:flex;align-items:center;gap:14px}
+#toast-act{border:0;background:color-mix(in srgb,var(--accent-ink) 18%,transparent);color:inherit;font-weight:700;padding:5px 10px;border-radius:8px;font-size:13.5px}
 .rt ul,.preview ul{margin:2px 0;padding-left:22px}
 .rt li,.preview li{margin:1px 0}
 </style>
@@ -707,6 +730,7 @@ button.ev:hover .t,button.ev.all:hover{text-decoration:underline}
     <div class="ed-meta" id="ed-meta"></div>
     <div class="ed-tools">
       <button id="ed-bold" class="icon-btn" type="button" aria-label="Gras" title="Gras"><b style="font-size:17px">G</b></button>
+      <button id="ed-ck" class="icon-btn" type="button" aria-label="Changer la ligne en tâche" title="Changer la ligne en tâche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12 3 3 5-6"/></svg></button>
       <div class="sw" id="ed-colors" role="group" aria-label="Couleur"></div>
       <select id="ed-folder" aria-label="Dossier"></select>
       <span class="sp"></span>
@@ -721,9 +745,10 @@ button.ev:hover .t,button.ev.all:hover{text-decoration:underline}
   <div class="sheet small" role="dialog" aria-modal="true" aria-label="Ajouter">
     <div class="add-pad">
       <h2>Ajouter</h2>
+      <form class="qtask" id="add-task"><span aria-hidden="true">+</span><input id="qt-add" placeholder="Nouvelle tâche (Entrée pour l'ajouter)" autocomplete="off" aria-label="Nouvelle tâche" enterkeyhint="done"></form>
       <div class="choices">
-        <button type="button" data-new="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="5" rx="1"/><path d="m4.5 6.5 1 1 2-2M11 6.5h10M11 15.5h10"/><rect x="3" y="13" width="5" height="5" rx="1"/></svg>Liste de tâches</button>
-        <button type="button" data-new="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/></svg>Note</button>
+        <button type="button" data-new="list" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="5" rx="1"/><path d="m4.5 6.5 1 1 2-2M11 6.5h10M11 15.5h10"/><rect x="3" y="13" width="5" height="5" rx="1"/></svg>Liste de tâches</button>
+        <button type="button" data-new="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/></svg>Fiche</button>
         <button type="button" data-new="event"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M12 12.5v5M9.5 15h5"/></svg>Événement</button>
         <button type="button" data-new="meal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v7a2 2 0 0 0 2 2v9M11 3v7a2 2 0 0 1-2 2M17 21V3c-2 1-3 4-3 7s1 4 3 4"/></svg>Repas</button>
       </div>

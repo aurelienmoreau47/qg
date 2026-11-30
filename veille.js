@@ -4,8 +4,8 @@
 // « nouveautes » = offres apparues depuis la dernière vérification. L'encart de l'accueil perso les montre
 // tant qu'Aurélien n'a pas touché « Vu » (réglage « vv-<id> »). Une liste vide = pas d'encart.
 const VEILLE = {
-  verifie: '2026-11-23',
-  prochaine: '2026-11-30',
+  verifie: '2026-11-30',
+  prochaine: '2026-12-07',
   nouveautes: [
     {
       id: 'panenka-tdf2027',
